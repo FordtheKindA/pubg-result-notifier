@@ -22,8 +22,95 @@ builder.Services.AddSingleton<MatchResultFormatter>();
 builder.Services.AddSingleton<ScoringCalculator>();
 builder.Services.AddSingleton<StandingsCalculator>();
 builder.Services.AddScoped<TournamentDiscoveryService>();
+builder.Services.AddScoped<DiscordBotService>();
 var app = builder.Build();
+if (args.Contains("--test-discord"))
+{
+    using var scope = app.Services.CreateScope();
+    var logger = scope.ServiceProvider
+    .GetRequiredService<ILoggerFactory>()
+    .CreateLogger("DiscordTest");
+    var discordBot = scope.ServiceProvider
+        .GetRequiredService<DiscordBotService>();
+    var channels   = await discordBot.GetChannelsAsync();
+     foreach (var channel in channels )
+        {
+            logger.LogInformation(
+                "Channel: {Name} | ID: {Id} | Type: {Type}",
+                channel.Name,
+                channel.Id,
+                channel.Type
+            );
+            return;
+        }
+}
 
+if (args.Contains("--test-create-channel"))
+{
+    using var scope = app.Services.CreateScope();
+    var logger = scope.ServiceProvider
+    .GetRequiredService<ILoggerFactory>()
+    .CreateLogger("DiscordTest");
+    var discordBot = scope.ServiceProvider
+        .GetRequiredService<DiscordBotService>();
+    var channel   = await discordBot.CreateChannelAsync("test-pubg-channel");
+     
+            logger.LogInformation(
+                "Channel: {Name} | ID: {Id} | Type: {Type}",
+                channel.Name,
+                channel.Id,
+                channel.Type
+            );
+            
+        return;
+}
+
+
+if (args.Contains("--test-get-or-create-channel"))
+{
+    using var scope = app.Services.CreateScope();
+    var logger = scope.ServiceProvider
+    .GetRequiredService<ILoggerFactory>()
+    .CreateLogger("DiscordTest");
+    var discordBot = scope.ServiceProvider
+        .GetRequiredService<DiscordBotService>();
+    var channel   = await discordBot.GetOrCreateChannelAsync("test-pubg-new");
+     
+            logger.LogInformation(
+                "Channel: {Name} | ID: {Id} | Type: {Type}",
+                channel.Name,
+                channel.Id,
+                channel.Type
+            );
+            
+        return;
+}
+if (args.Contains("--test-send-message"))
+{
+    using var scope = app.Services.CreateScope();
+    var logger = scope.ServiceProvider
+    .GetRequiredService<ILoggerFactory>()
+    .CreateLogger("DiscordTest");
+    var discordBot = scope.ServiceProvider
+        .GetRequiredService<DiscordBotService>();
+    var channel   = await discordBot.GetOrCreateChannelAsync("test-pubg-new");
+     
+            logger.LogInformation(
+                "Channel: {Name} | ID: {Id} | Type: {Type}",
+                channel.Name,
+                channel.Id,
+                channel.Type
+            );
+    string message = "PUBG Bot Test - Hello World!";
+    
+    await discordBot.SendMessageAsync(channel.Id,message);
+
+    logger.LogInformation(
+    "Message sent successfully to {ChannelName}",
+    channel.Name
+    );
+    return;
+}
 //testing auto discovery tournamentId
 
 if (args.Contains("--test-discovery"))
@@ -143,4 +230,3 @@ using (var scope = app.Services.CreateScope())
 
 app.Run();
 
-app.Run();

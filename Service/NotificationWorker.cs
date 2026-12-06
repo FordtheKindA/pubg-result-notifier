@@ -103,6 +103,8 @@ public class NotificationWorker : BackgroundService
                     candidateTournamentIds.Clear();
                     foreach (var candidate in candidates)
                     {
+                        if (candidate.Id == "as-appgc26") //test -day excluded
+                            continue;
                         candidateTournamentIds.Add(candidate.Id);
                     }
 
@@ -130,7 +132,7 @@ public class NotificationWorker : BackgroundService
                     _logger.LogInformation(
                         "[DRY RUN] Match polling due — processing skipped"
                     );
-                    foreach (var tournamentIdCandidate in candidateTournamentIds)
+                    foreach (var tournamentIdCandidate in candidateTournamentIds.OrderBy(x=>x))
                     {
                         _logger.LogInformation(
                             "[DRY RUN] Would check matches for {TournamentId}",
@@ -251,8 +253,8 @@ public class NotificationWorker : BackgroundService
                 continue;
             }
 
-            nextMatchAt = DateTimeOffset.UtcNow.AddMinutes(2);  
-            foreach (var tournamentIdCandidate in candidateTournamentIds)
+            nextMatchAt = DateTimeOffset.UtcNow.AddMinutes(1);  
+            foreach (var tournamentIdCandidate in candidateTournamentIds.OrderBy(x=>x))
             {
                 try
                 {
@@ -455,7 +457,7 @@ public class NotificationWorker : BackgroundService
 
                 if (matchResult == null)
                 {
-                    continue;
+                    break;
                 }
 
                 Console.WriteLine(
@@ -469,6 +471,11 @@ public class NotificationWorker : BackgroundService
 
             if (newMatchResults.Count > 0)
             {
+                int processedMatches = await dbContext.SentMatches
+                .CountAsync(
+                    x => x.TournamentId == tournamentId,
+                    stoppingToken);
+                DiscordChannel? channel = null;
                 foreach (var matchResult in newMatchResults)
                 {
                     var preview =_standingsCalculator.BuildPreview(standings,matchResult);
@@ -479,7 +486,27 @@ public class NotificationWorker : BackgroundService
                             preview,
                             matchResult.MatchNumber
                         );
+                    var survivalMessage = await SurvivalStandingsCalculator.BuildAsync(
+                                            dbContext,
+                                            _configuration,
+                                            tournamentId,
+                                            standings,
+                                            matchResult,
+                                            processedMatches,
+                                            stoppingToken);
 
+                    if (survivalMessage != null)
+                    {
+                    if (matchMessage.Length+ survivalMessage.Length+ Environment.NewLine.Length * 2 <= 2000)
+                    {
+                       standingsMessage = survivalMessage;
+                    }
+                    else
+                    {
+                       _logger.LogWarning(
+                        "Survival message exceeds Discord limit");
+                    }
+                    }
                     string message =
                         matchMessage +
                         Environment.NewLine +
@@ -488,6 +515,10 @@ public class NotificationWorker : BackgroundService
 
                     if (processingDryRun)
                     {
+                        if (survivalMessage != null)
+                        {
+                            Console.WriteLine(survivalMessage);
+                        }
                         _logger.LogInformation(
                             "[PROCESSING DRY RUN] Match {MatchNumber} | Length: {Length}",
                             matchResult.MatchNumber,
@@ -499,36 +530,36 @@ public class NotificationWorker : BackgroundService
                             matchResult,
                             tournamentId
                         );
-
+                        processedMatches++;
                         continue;
                     }
                    
-                    var discordWebhookService =
-                    scope.ServiceProvider
-                        .GetRequiredService<DiscordWebhookService>();
+                    var discordBot = scope.ServiceProvider
+                            .GetRequiredService<DiscordBotService>();
 
-                    string webhookUrl =
-                    _configuration["Discord:WebhookUrl"]
-                    ?? throw new InvalidOperationException(
-                        "Discord webhook is not configured"
-                    );    
-
-                    Console.WriteLine(
-                        $"Sending Match {matchResult.MatchNumber} | " +
-                        $"Length: {message.Length}"
-                    );
-
-                    bool sent =
-                        await discordWebhookService.SendMessageAsync(
-                            webhookUrl,
-                            message
+                        channel ??= await discordBot.GetOrCreateChannelAsync(
+                            tournamentId,
+                            stoppingToken
                         );
 
-                    if (sent)
-                    {
-                        Console.WriteLine(
-                            $"Match {matchResult.MatchNumber} send success"
+                        _logger.LogInformation(
+                            "Sending Match {MatchNumber} | Channel: {ChannelName} | Length: {Length}",
+                            matchResult.MatchNumber,
+                            channel.Name,
+                            message.Length
                         );
+
+                        await discordBot.SendMessageAsync(
+                            channel.Id,
+                            message,
+                            stoppingToken
+                        );
+
+                        _logger.LogInformation(
+                            "Match {MatchNumber} send success",
+                            matchResult.MatchNumber
+                        );
+
                         _standingsCalculator.ApplyMatch(
                             standings,
                             matchResult,
@@ -553,13 +584,8 @@ public class NotificationWorker : BackgroundService
                         );
 
                         await dbContext.SaveChangesAsync(stoppingToken);
-                    }
-                    else
-                    {
-                        Console.WriteLine(
-                            $"Match {matchResult.MatchNumber} send failed");
-                            break;
-                    }
+
+                        processedMatches++;
                     
                 }
                 
