@@ -17,9 +17,19 @@ public static class SurvivalStandingsCalculator
         int processedMatches,
         CancellationToken stoppingToken)
     {
+        string? SurvivalFinalId = configuration["Pubg:SurvivalDays:Final"];
+        bool isSurvivalFinal = false;
+        if (SurvivalFinalId == tournamentId)
+        {
+            isSurvivalFinal = true;
+        }
         int currentDay = 0;
-
-        for (int day = 1; day <= 4; day++)
+        int totalDays =  configuration.GetValue<int>("Pubg:SurvivalRules:TotalDays");
+        int matchesPerDay = configuration.GetValue<int>("Pubg:SurvivalRules:MatchesPerDay");
+        int finalTeamCount =  configuration.GetValue<int>("Pubg:SurvivalRules:FinalTeamCount");
+        int finalMatches = configuration.GetValue<int>("Pubg:SurvivalRules:FinalMatches");
+        int finalQualifiedSlots = configuration.GetValue<int>("Pubg:SurvivalRules:FinalQualifiedSlots");
+        for (int day = 1; day <= totalDays; day++)
         {
             string? id =
                 configuration[$"Pubg:SurvivalDays:Day{day}"];
@@ -33,14 +43,16 @@ public static class SurvivalStandingsCalculator
             }
         }
 
-        if (currentDay == 0)
+        if (currentDay == 0 && isSurvivalFinal==false)
             return null;
 
         
-        if (matchResult.MatchNumber > 5)
+        if (!isSurvivalFinal &&matchResult.MatchNumber > matchesPerDay)
             return null;
 
         var cumulative = new Dictionary<string, int>(
+            StringComparer.OrdinalIgnoreCase);
+        var cumulativePlacement = new Dictionary<string, int>(
             StringComparer.OrdinalIgnoreCase);
 
         var qualified = new HashSet<string>(
@@ -83,8 +95,16 @@ public static class SurvivalStandingsCalculator
             }
         }
 
-        
-        for (int day = 1; day < currentDay; day++)
+        int lastPreviousDay = 0;
+        if (isSurvivalFinal)
+        {
+            lastPreviousDay = totalDays ;
+        }
+        else
+        {
+            lastPreviousDay = currentDay-1;
+        }
+        for (int day = 1; day <= lastPreviousDay; day++)
         {
             string? previousId =
                 configuration[$"Pubg:SurvivalDays:Day{day}"];
@@ -107,12 +127,24 @@ public static class SurvivalStandingsCalculator
 
             AddScores(dailyScores);
 
+            foreach (var row in rows)
+            {
+                if (cumulativePlacement.ContainsKey(row.TeamTag))
+                {
+                    cumulativePlacement[row.TeamTag]+=row.TotalPlacementPoints;
+                }
+                else
+                {
+                    cumulativePlacement[row.TeamTag]=row.TotalPlacementPoints;
+                }
+            }
+
             int matchCount = await dbContext.SentMatches
                 .CountAsync(
                     x => x.TournamentId == previousId,
                     stoppingToken);
 
-            if (matchCount == 5 && dailyScores.Count > 0)
+            if (matchCount == matchesPerDay && dailyScores.Count > 0)
             {
                 Qualify(dailyScores, day);
             }
@@ -128,21 +160,51 @@ public static class SurvivalStandingsCalculator
             x => x.TotalPoints,
             StringComparer.OrdinalIgnoreCase);
 
-       
+        foreach (var standing in standings.Values)
+            {
+                if (cumulativePlacement.ContainsKey(standing.TeamTag))
+                {
+                    cumulativePlacement[standing.TeamTag]+=standing.TotalPlacementPoints;
+                }
+                else
+                {
+                    cumulativePlacement[standing.TeamTag]=standing.TotalPlacementPoints;
+                }
+            }
+
+        HashSet<string> survivalFinalTeams =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var team in matchResult.Teams)
         {
             today[team.TeamTag] =
                 today.GetValueOrDefault(team.TeamTag)
                 + team.MatchPoints;
-        }
 
+            survivalFinalTeams.Add(team.TeamTag);
+
+            if(cumulativePlacement.ContainsKey(team.TeamTag))
+            {
+                cumulativePlacement[team.TeamTag]+=team.PlacementPoints;
+            }
+            else
+            {
+                cumulativePlacement[team.TeamTag]=team.PlacementPoints;
+            }
+        }
+        if (isSurvivalFinal && survivalFinalTeams.Count != finalTeamCount)
+        {
+            notes.Add(
+                $"SF: Expected {finalTeamCount} teams, " +
+                $"found {survivalFinalTeams.Count}");
+        }
         AddScores(today);
 
         int completedMatches = processedMatches + 1;
 
         // ตัด Daily Winner เมื่อประมวลผลครบ 5 เกม
-        if (completedMatches == 5 &&
-            matchResult.MatchNumber == 5)
+        if (completedMatches == matchesPerDay &&
+            matchResult.MatchNumber == matchesPerDay &&!isSurvivalFinal)
         {
             Qualify(today, currentDay);
         }
@@ -152,17 +214,36 @@ public static class SurvivalStandingsCalculator
             notes.Add("Match sequence incomplete");
         }
 
-        var remaining = cumulative
-            .Where(x => !qualified.Contains(x.Key))
-            .OrderByDescending(x => x.Value)
-            .ThenBy(x => x.Key)
-            .ToList();
+        
+
+        var latestMatchTeams = matchResult.Teams.ToDictionary(
+        x => x.TeamTag,
+        StringComparer.OrdinalIgnoreCase);
+        var remaining = cumulative.Where(x => isSurvivalFinal
+        ? survivalFinalTeams.Contains(x.Key)
+        : !qualified.Contains(x.Key))
+        .OrderByDescending(x => x.Value)
+        .ThenByDescending(x =>
+            cumulativePlacement.GetValueOrDefault(x.Key))
+        .ThenByDescending(x =>
+            latestMatchTeams.GetValueOrDefault(x.Key)?.MatchPoints ?? 0)
+        .ThenByDescending(x =>
+            latestMatchTeams.GetValueOrDefault(x.Key)?.PlacementPoints ?? 0)
+        .ThenBy(x => x.Key)
+        .ToList();
 
         var sb = new StringBuilder();
 
-        sb.AppendLine(
-            $"**SURVIVAL DAY {currentDay} | " +
-            $"MATCH {matchResult.MatchNumber}**");
+        if (isSurvivalFinal)
+        {
+            sb.AppendLine(
+                $"**SURVIVAL FINAL | MATCH {matchResult.MatchNumber}**");
+        }
+        else
+        {
+            sb.AppendLine(
+                $"**SURVIVAL DAY {currentDay} | MATCH {matchResult.MatchNumber}**");
+        }
 
         if (qualified.Count > 0)
         {
@@ -185,6 +266,47 @@ public static class SurvivalStandingsCalculator
         }
 
         sb.AppendLine("```");
+        if (isSurvivalFinal &&
+            completedMatches == finalMatches &&
+            matchResult.MatchNumber == finalMatches)
+        {
+            if (notes.Count == 0 &&
+                finalQualifiedSlots > 0 &&
+                remaining.Count > finalQualifiedSlots &&
+                qualified.Count == totalDays &&
+                !survivalFinalTeams.Overlaps(qualified))
+            {
+                var lastQualified = remaining[finalQualifiedSlots - 1];
+                var firstEliminated = remaining[finalQualifiedSlots];
+
+                bool cutoffTied =
+                    lastQualified.Value == firstEliminated.Value &&
+                    cumulativePlacement[lastQualified.Key] ==
+                        cumulativePlacement[firstEliminated.Key] &&
+                    latestMatchTeams[lastQualified.Key].MatchPoints ==
+                        latestMatchTeams[firstEliminated.Key].MatchPoints &&
+                    latestMatchTeams[lastQualified.Key].PlacementPoints ==
+                        latestMatchTeams[firstEliminated.Key].PlacementPoints;
+
+                if (!cutoffTied)
+                {
+                    var finalQualified = remaining
+                        .Take(finalQualifiedSlots)
+                        .Select(x => x.Key);
+
+                    sb.AppendLine(
+                        $"**SF Qualified: {string.Join(", ", finalQualified)}**");
+                }
+                else
+                {
+                    notes.Add("SF: Qualification tie-break pending");
+                }
+            }
+            else
+            {
+                notes.Add("SF: Qualification verification pending");
+            }
+        }
 
         if (notes.Count > 0)
         {
