@@ -225,23 +225,20 @@ if (args.Contains("--test-simulation"))
 
     var request = new SimulationRequest
     {
-        HistoricalScores = new()
-        {
-            { "MiTH", new() { 15, 8, 3, 12, 7 } },
-            { "BRU", new() { 3, 12, 0, 18, 10 } },
-            { "SP", new() { 7, 20, 4, 8, 11 } }
-        },
+        HistoricalScores = new() {
+            ["MiTH"] = new List<MatchRecordDto>(),
+            ["SP"]=new List<MatchRecordDto>(),
+            ["BRU"]=new List<MatchRecordDto>()},
+        CurrentScores = new(){
+            ["MiTH"]= new CurrentScoreDto(){TotalPoints=45 ,PlacementPoints=20,LastMatchPoints=15 ,LastMatchPlacementPoints=10 ,LastMatchDamage=1800},
+            ["BRU"] =new CurrentScoreDto(){TotalPoints=32 ,PlacementPoints=12,LastMatchPoints=8 ,LastMatchPlacementPoints=4 ,LastMatchDamage=1200},
+            ["SP"] = new CurrentScoreDto(){TotalPoints=38 ,PlacementPoints=15,LastMatchPoints=10 ,LastMatchPlacementPoints=6 ,LastMatchDamage=1500},
+            },
 
-        CurrentScores = new()
-        {
-            { "MiTH", 45 },
-            { "BRU", 32 },
-            { "SP", 38 }
-        },
-
-        RemainingMatches = 3,
-        QualifiedSlots = 2,
-        NumSimulations = 1000
+        RemainingMatches = 0,
+        Targets = new List<int>{1,2,3},
+        NumSimulations = 1000,
+        Seed = 42
     };
 
     var result = await simulationService.SimulateAsync(request);
@@ -250,95 +247,281 @@ if (args.Contains("--test-simulation"))
 
     foreach (var team in result.Probability)
     {
-        Console.WriteLine($"{team.Key}: {team.Value:F2}%");
+        Console.WriteLine($"{team.Key}");
+        foreach (var target in team.Value)
+        {
+            Console.WriteLine($"Top{target.Key} {target.Value:F2}%");
+        }
     }
 
-    Console.WriteLine($"Mean Cutoff: {result.Cutoff.Mean:F2}");
-    Console.WriteLine($"Median Cutoff: {result.Cutoff.Median:F2}");
-    Console.WriteLine($"P90 Cutoff: {result.Cutoff.P90:F2}");
+    foreach(var Cutoff in result.Cutoff)
+    {
+    Console.WriteLine($"Top {Cutoff.Key}");
+    Console.WriteLine($"Mean Cutoff: {Cutoff.Value.Mean:F2}");
+    Console.WriteLine($"Median Cutoff: {Cutoff.Value.Median:F2}");
+    Console.WriteLine($"P90 Cutoff: {Cutoff.Value.P90:F2}");
+    Console.WriteLine($"P95 Cutoff: {Cutoff.Value.P95:F2}");
+    }
+    
 
     return;
 }
 
-if (args.Contains("--test-historical"))
+// if (args.Contains("--test-historical"))
+// {
+//     using var scope = app.Services.CreateScope();
+
+//     var externalApiService = scope.ServiceProvider
+//         .GetRequiredService<ExternalApiService>();
+
+//     var historicalDataService = scope.ServiceProvider
+//         .GetRequiredService<HistoricalDataService>();
+
+//     var simulationService = scope.ServiceProvider
+//         .GetRequiredService<SimulationService>();
+
+//     string tournamentId = "as-pgc26sf";
+
+//     string apiKey = app.Configuration["Pubg:ApiKey"]
+//         ?? throw new InvalidOperationException("API Key missing");
+
+//     var tournament = await externalApiService
+//         .GetTournamentAsync(tournamentId, apiKey);
+
+//     if (tournament == null)
+//     {
+//         throw new InvalidOperationException("Tournament not found");
+//     }
+
+//     var matchIds = tournament.Included
+//         .Where(x => x.Type == "match")
+//         .OrderBy(x => x.Attributes?.CreatedAt)
+//         .Select(x => x.Id)
+//         .Distinct()
+//         .ToList();
+
+//     var historicalScores = await historicalDataService
+//         .BuildHistoricalScoresAsync(matchIds, tournamentId);
+
+//     Console.WriteLine($"Matches: {matchIds.Count}");
+//     Console.WriteLine($"Teams: {historicalScores.Count}");
+
+//     if (matchIds.Count != 5 ||
+//         historicalScores.Count != 16 ||
+//         historicalScores.Values.Any(x => x.Count != 5))
+//     {
+//         throw new InvalidOperationException("Historical data incomplete");
+//     }
+
+//     var currentScores = new Dictionary<string, int>();
+
+//     foreach (var team in historicalScores)
+//     {
+//         Console.WriteLine(
+//             $"{team.Key}: [{string.Join(", ", team.Value)}] " +
+//             $"Total: {team.Value.Sum()}");
+
+//         currentScores[team.Key] = 0;
+//     }
+
+    // var request = new SimulationRequest
+    // {
+    //     HistoricalScores = new() {
+    //         ["MiTH"] = new List<MatchRecordDto>(),
+    //         ["SP"]=new List<MatchRecordDto>(),
+    //         ["BRU"]=new List<MatchRecordDto>()},
+    //     CurrentScores = new(){
+    //         ["MiTH"]= new CurrentScoreDto(){TotalPoints=45 ,PlacementPoints=20,LastMatchPoints=15 ,LastMatchPlacementPoints=10 ,LastMatchDamage=1800},
+    //         ["BRU"] =new CurrentScoreDto(){TotalPoints=32 ,PlacementPoints=12,LastMatchPoints=8 ,LastMatchPlacementPoints=4 ,LastMatchDamage=1200},
+    //         ["SP"] = new CurrentScoreDto(){TotalPoints=38 ,PlacementPoints=15,LastMatchPoints=10 ,LastMatchPlacementPoints=6 ,LastMatchDamage=1500},
+    //         },
+
+    //     RemainingMatches = 0,
+    //     Targets = new List<int>{1,2,3},
+    //     NumSimulations = 1000,
+    //     Seed = 42
+    // };
+
+//     var result = await simulationService.SimulateAsync(request);
+
+//     Console.WriteLine("=== HYPOTHETICAL SIMULATION ===");
+
+//     foreach (var team in result.Probability
+//         .OrderByDescending(x => x.Value))
+//     {
+//         Console.WriteLine($"{team.Key}: {team.Value:F2}%");
+//     }
+
+    
+
+//     Console.WriteLine($"Mean Cutoff: {result.Cutoff.Mean:F2}");
+//     Console.WriteLine($"Median Cutoff: {result.Cutoff.Median:F2}");
+//     Console.WriteLine($"P90 Cutoff: {result.Cutoff.P90:F2}");
+
+//     return;
+// }
+
+if (args.Contains("--test-montecarlo"))
 {
     using var scope = app.Services.CreateScope();
-
-    var externalApiService = scope.ServiceProvider
-        .GetRequiredService<ExternalApiService>();
-
-    var historicalDataService = scope.ServiceProvider
-        .GetRequiredService<HistoricalDataService>();
 
     var simulationService = scope.ServiceProvider
         .GetRequiredService<SimulationService>();
 
-    string tournamentId = "as-pgc26sf";
-
-    string apiKey = app.Configuration["Pubg:ApiKey"]
-        ?? throw new InvalidOperationException("API Key missing");
-
-    var tournament = await externalApiService
-        .GetTournamentAsync(tournamentId, apiKey);
-
-    if (tournament == null)
-    {
-        throw new InvalidOperationException("Tournament not found");
-    }
-
-    var matchIds = tournament.Included
-        .Where(x => x.Type == "match")
-        .OrderBy(x => x.Attributes?.CreatedAt)
-        .Select(x => x.Id)
-        .Distinct()
-        .ToList();
-
-    var historicalScores = await historicalDataService
-        .BuildHistoricalScoresAsync(matchIds, tournamentId);
-
-    Console.WriteLine($"Matches: {matchIds.Count}");
-    Console.WriteLine($"Teams: {historicalScores.Count}");
-
-    if (matchIds.Count != 5 ||
-        historicalScores.Count != 16 ||
-        historicalScores.Values.Any(x => x.Count != 5))
-    {
-        throw new InvalidOperationException("Historical data incomplete");
-    }
-
-    var currentScores = new Dictionary<string, int>();
-
-    foreach (var team in historicalScores)
-    {
-        Console.WriteLine(
-            $"{team.Key}: [{string.Join(", ", team.Value)}] " +
-            $"Total: {team.Value.Sum()}");
-
-        currentScores[team.Key] = 0;
-    }
-
     var request = new SimulationRequest
     {
-        HistoricalScores = historicalScores,
-        CurrentScores = currentScores,
-        RemainingMatches = 5,
-        QualifiedSlots = 4,
-        NumSimulations = 1000
+        RemainingMatches = 3,
+        Targets = new List<int> { 1, 2, 3, 5, 8, 12 },
+        NumSimulations = 1000,
+        Seed = 42
     };
+
+    // Generate test data
+    for (int i = 1; i <= 16; i++)
+    {
+        string team = $"Team{i}";
+
+        request.HistoricalScores[team] = new List<MatchRecordDto>
+        {
+            new()
+            {
+                Placement = i,
+                Kills = 2,
+                Damage = 500
+            },
+            new()
+            {
+                Placement = i % 16 + 1,
+                Kills = 4,
+                Damage = 800
+            }
+        };
+
+        request.CurrentScores[team] = new CurrentScoreDto
+        {
+            TotalPoints = 170 - i * 10
+        };
+    }
+
+    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
     var result = await simulationService.SimulateAsync(request);
 
-    Console.WriteLine("=== HYPOTHETICAL SIMULATION ===");
+    stopwatch.Stop();
 
-    foreach (var team in result.Probability
-        .OrderByDescending(x => x.Value))
+    Console.WriteLine("=== MONACO MONTE CARLO TEST ===");
+
+    // Validate response structure
+    if (result.Probability.Count != 16 ||
+        result.Cutoff.Count != request.Targets.Count)
     {
-        Console.WriteLine($"{team.Key}: {team.Value:F2}%");
+        throw new InvalidOperationException(
+            "Invalid response structure");
     }
 
-    Console.WriteLine($"Mean Cutoff: {result.Cutoff.Mean:F2}");
-    Console.WriteLine($"Median Cutoff: {result.Cutoff.Median:F2}");
-    Console.WriteLine($"P90 Cutoff: {result.Cutoff.P90:F2}");
+    // Validate probability range and monotonicity
+    foreach (var team in result.Probability)
+    {
+        double previous = 0;
+
+        if (team.Value.Count != request.Targets.Count)
+        {
+            throw new InvalidOperationException(
+                "Missing probability targets");
+        }
+
+        foreach (var target in request.Targets)
+        {
+            double probability = team.Value[target];
+
+            if (!double.IsFinite(probability) ||
+                probability < 0 ||
+                probability > 100 ||
+                probability < previous)
+            {
+                throw new InvalidOperationException(
+                    "Invalid probability");
+            }
+
+            previous = probability;
+        }
+    }
+
+    // Validate total probability and cutoff statistics
+    foreach (var target in request.Targets)
+    {
+        double totalProbability = result.Probability.Values
+            .Sum(team => team[target]);
+
+        if (Math.Abs(totalProbability - target * 100) > 0.000001)
+        {
+            throw new InvalidOperationException(
+                "Invalid total probability");
+        }
+
+        var cutoff = result.Cutoff[target];
+
+        if (!double.IsFinite(cutoff.Mean) ||
+            !double.IsFinite(cutoff.Median) ||
+            !double.IsFinite(cutoff.P90) ||
+            !double.IsFinite(cutoff.P95) ||
+            cutoff.Median > cutoff.P90 ||
+            cutoff.P90 > cutoff.P95)
+        {
+            throw new InvalidOperationException(
+                "Invalid cutoff statistics");
+        }
+
+        Console.WriteLine($"\nTop {target}");
+        Console.WriteLine($"Total Probability: {totalProbability:F2}%");
+        Console.WriteLine($"Mean Cutoff: {cutoff.Mean:F2}");
+        Console.WriteLine($"Median Cutoff: {cutoff.Median:F2}");
+        Console.WriteLine($"P90 Cutoff: {cutoff.P90:F2}");
+        Console.WriteLine($"P95 Cutoff: {cutoff.P95:F2}");
+    }
+
+    // Validate deterministic results with the same seed
+    var repeated = await simulationService.SimulateAsync(request);
+
+    foreach (var team in result.Probability)
+    {
+        foreach (var target in request.Targets)
+        {
+            if (team.Value[target] !=
+                repeated.Probability[team.Key][target])
+            {
+                throw new InvalidOperationException(
+                    "Same seed probability mismatch");
+            }
+        }
+    }
+
+    foreach (var target in request.Targets)
+    {
+        var first = result.Cutoff[target];
+        var second = repeated.Cutoff[target];
+
+        if (first.Mean != second.Mean ||
+            first.Median != second.Median ||
+            first.P90 != second.P90 ||
+            first.P95 != second.P95)
+        {
+            throw new InvalidOperationException(
+                "Same seed cutoff mismatch");
+        }
+    }
+
+    Console.WriteLine("\nResponse Structure: PASS");
+    Console.WriteLine("Probability Range: PASS");
+    Console.WriteLine("Probability Monotonicity: PASS");
+    Console.WriteLine("Total Probability: PASS");
+    Console.WriteLine("Cutoff Statistics: PASS");
+    Console.WriteLine("Same Seed: PASS");
+
+    Console.WriteLine(
+        $"First request duration: {stopwatch.ElapsedMilliseconds} ms");
+
+    Console.WriteLine("\nALL MONTE CARLO INTEGRATION TESTS PASSED");
 
     return;
 }
