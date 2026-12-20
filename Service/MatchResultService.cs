@@ -59,6 +59,7 @@ public class MatchResultService
 
                 string teamTag = "";
                 int totalKills = 0;
+                double totalDamage = 0;
 
                 foreach (var p in participantIds)
                 {
@@ -74,6 +75,9 @@ public class MatchResultService
                         player.Attributes?
                             .Stats?
                             .Kills ?? 0;
+                    totalDamage +=player.Attributes?
+                            .Stats?
+                            .DamageDealt ?? 0;
 
                     if (string.IsNullOrEmpty(teamTag))
                     {
@@ -107,7 +111,8 @@ public class MatchResultService
                     Kills = totalKills,
                     KillPoints = killPoints,
                     PlacementPoints = placementPoints,
-                    MatchPoints = killPoints + placementPoints
+                    MatchPoints = killPoints + placementPoints,
+                    TotalDamage = totalDamage
                 };
 
                 teamResults.Add(teamResult);

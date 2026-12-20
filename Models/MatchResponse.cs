@@ -37,6 +37,7 @@ public class PubgIncludedStats
 
     public string? Name { get; set; }
     public int? Kills { get; set; }
+    public double? DamageDealt {get; set;}
 }
 
 public class PubgIncludedRelationships

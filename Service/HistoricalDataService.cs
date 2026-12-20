@@ -14,18 +14,20 @@ public class HistoricalDataService
 {
     
     private readonly MatchResultService _matchResultService;
-
+        private readonly ScoringCalculator _scoringCalculator;
     public HistoricalDataService(
-        MatchResultService matchResultService
+        MatchResultService matchResultService,
+        ScoringCalculator scoringCalculator
         )
     {
         _matchResultService = matchResultService;
+        _scoringCalculator = scoringCalculator;
     }
-    public async Task<Dictionary<string, List<int>>> BuildHistoricalScoresAsync(
+    public async Task<Dictionary<string, List<MatchRecordDto>>> BuildHistoricalScoresAsync(
     List<string> matchIds,
     string tournamentId)
     {
-        var historicalScores = new Dictionary<string, List<int>>(
+        var historicalScores = new Dictionary<string, List<MatchRecordDto>>(
             StringComparer.OrdinalIgnoreCase);
 
         int matchNumber = 0;
@@ -55,13 +57,61 @@ public class HistoricalDataService
 
                 if (!historicalScores.ContainsKey(team.TeamTag))
                 {
-                    historicalScores[team.TeamTag] = new List<int>();
+                    historicalScores[team.TeamTag] = new List<MatchRecordDto>();
                 }
 
-                historicalScores[team.TeamTag].Add(team.MatchPoints);
+                var matchRecord = new MatchRecordDto();
+                matchRecord.Placement = team.Placement;
+                matchRecord.Kills =  team.Kills;
+                matchRecord.Damage = (int)Math.Round(team.TotalDamage);
+
+
+                historicalScores[team.TeamTag].Add(matchRecord);
             }
         }
+        
 
         return historicalScores;
+    }
+    public Dictionary<string, CurrentScoreDto>BuildCurrentScores(
+    Dictionary<string, List<MatchRecordDto>> historicalScores)
+    
+    {
+        var currentScores = new Dictionary<string,CurrentScoreDto>(StringComparer.OrdinalIgnoreCase);
+        foreach(var item in historicalScores)
+        {
+            var teamTag = item.Key;
+            var matches = item.Value;
+            if (matches.Count == 0)
+            {
+                throw new InvalidOperationException($"No historical matches for team {teamTag}");
+            }
+            int totalPoints = 0;
+            int placementPoints = 0;
+            foreach(var match in matches)
+            {
+                int matchPlacementPoints = _scoringCalculator.GetPlacementPoints(match.Placement);
+                int matchKillPoints = _scoringCalculator.GetKillPoints(match.Kills);
+                int totalpts = matchKillPoints+matchPlacementPoints;
+                totalPoints += totalpts;
+                placementPoints+=matchPlacementPoints;
+            }
+            var lastMatch = matches[matches.Count-1];
+            var LastMatchPlacementPoints = _scoringCalculator.GetPlacementPoints(lastMatch.Placement);
+            var LastMatchPoints = LastMatchPlacementPoints+_scoringCalculator.GetKillPoints(lastMatch.Kills);
+            var LastMatchDamage = lastMatch.Damage;
+            
+            var currentScore = new CurrentScoreDto();
+            currentScore.TotalPoints = totalPoints;
+            currentScore.PlacementPoints = placementPoints;
+            currentScore.LastMatchPoints= LastMatchPoints;
+            currentScore.LastMatchPlacementPoints =	LastMatchPlacementPoints;
+            currentScore.LastMatchDamage	= LastMatchDamage;
+         
+            currentScores[teamTag] = currentScore;
+
+        }
+        
+        return currentScores;
     }
 }

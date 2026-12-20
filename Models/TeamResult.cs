@@ -7,4 +7,5 @@ public class TeamResult
     public int PlacementPoints { get; set; }
     public int KillPoints { get; set; }
     public int MatchPoints { get; set; }
+    public double TotalDamage { get; set; }
 }

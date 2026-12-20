@@ -526,7 +526,369 @@ if (args.Contains("--test-montecarlo"))
     return;
 }
 
+if (args.Contains("--test-real-simulation"))
+{
+    using var scope = app.Services.CreateScope();
 
+    var externalApiService = scope.ServiceProvider
+        .GetRequiredService<ExternalApiService>();
+
+    var historicalDataService = scope.ServiceProvider
+        .GetRequiredService<HistoricalDataService>();
+
+    var simulationService = scope.ServiceProvider
+        .GetRequiredService<SimulationService>();
+
+    var scoringCalculator = scope.ServiceProvider
+        .GetRequiredService<ScoringCalculator>();
+
+    string tournamentId = "as-pgc26sf";
+
+    string apiKey = app.Configuration["Pubg:ApiKey"]
+        ?? throw new InvalidOperationException("API Key missing");
+
+    const int historicalMatchCount = 5;
+    const int expectedTeams = 16;
+
+    Console.WriteLine("=== MONACO REAL DATA INTEGRATION TEST ===");
+
+    // T01: Fetch tournament
+    var tournament = await externalApiService
+        .GetTournamentAsync(tournamentId, apiKey);
+
+    if (tournament == null)
+    {
+        throw new InvalidOperationException("Tournament not found");
+    }
+
+    Console.WriteLine("T01 Tournament API: PASS");
+
+    // T02: Select historical matches
+    var matchEntries = tournament.Included
+        .Where(x => x.Type == "match")
+        .ToList();
+
+    if (matchEntries.Any(x => x.Attributes?.CreatedAt == null))
+    {
+        throw new InvalidOperationException(
+            "Match timestamp missing");
+    }
+
+    var matchIds = matchEntries
+        .OrderBy(x => x.Attributes?.CreatedAt)
+        .Select(x => x.Id)
+        .Distinct()
+        .Take(historicalMatchCount)
+        .ToList();
+
+    if (matchIds.Count != historicalMatchCount)
+    {
+        throw new InvalidOperationException(
+            "Insufficient historical matches");
+    }
+
+    Console.WriteLine($"Tournament: {tournamentId}");
+    Console.WriteLine($"Historical matches: {matchIds.Count}");
+
+    foreach (var matchId in matchIds)
+    {
+        Console.WriteLine($"Match ID: {matchId}");
+    }
+
+    Console.WriteLine("T02 Match Selection: PASS");
+
+    // T03: Build historical scores
+    var historicalScores = await historicalDataService
+        .BuildHistoricalScoresAsync(matchIds, tournamentId);
+
+    if (historicalScores.Count != expectedTeams ||
+        historicalScores.Values.Any(
+            x => x.Count != historicalMatchCount))
+    {
+        throw new InvalidOperationException(
+            "Historical data incomplete");
+    }
+
+    foreach (var team in historicalScores)
+    {
+        foreach (var match in team.Value)
+        {
+            if (match.Placement < 1 ||
+                match.Placement > expectedTeams ||
+                match.Kills < 0 ||
+                match.Damage < 0)
+            {
+                throw new InvalidOperationException(
+                    $"Invalid match data: {team.Key}");
+            }
+        }
+
+        if (team.Value.All(x => x.Damage == 0))
+        {
+            throw new InvalidOperationException(
+                $"All damage values are zero: {team.Key}");
+        }
+    }
+
+    // Validate unique placements in every match
+    for (int i = 0; i < historicalMatchCount; i++)
+    {
+        var placements = historicalScores.Values
+            .Select(matches => matches[i].Placement)
+            .ToList();
+
+        if (placements.Distinct().Count() != expectedTeams)
+        {
+            throw new InvalidOperationException(
+                $"Duplicate placements in match {i + 1}");
+        }
+    }
+
+    Console.WriteLine("\n=== HISTORICAL SCORES ===");
+
+    foreach (var team in historicalScores)
+    {
+        Console.WriteLine($"\n{team.Key}");
+
+        for (int i = 0; i < team.Value.Count; i++)
+        {
+            var match = team.Value[i];
+
+            Console.WriteLine(
+                $"Match {i + 1} | " +
+                $"Placement: {match.Placement} | " +
+                $"Kills: {match.Kills} | " +
+                $"Damage: {match.Damage}");
+        }
+    }
+
+    Console.WriteLine("\nT03 Historical Data: PASS");
+
+    // T04: Build and validate current scores
+    var currentScores = historicalDataService
+        .BuildCurrentScores(historicalScores);
+
+    if (currentScores.Count != historicalScores.Count)
+    {
+        throw new InvalidOperationException(
+            "Current score team count mismatch");
+    }
+
+    foreach (var team in historicalScores)
+    {
+        var matches = team.Value;
+        var current = currentScores[team.Key];
+        var lastMatch = matches[^1];
+
+        int expectedPlacementPoints = matches.Sum(
+            x => scoringCalculator.GetPlacementPoints(x.Placement));
+
+        int expectedTotalPoints = expectedPlacementPoints +
+            matches.Sum(x => scoringCalculator.GetKillPoints(x.Kills));
+
+        int expectedLastPlacement =
+            scoringCalculator.GetPlacementPoints(lastMatch.Placement);
+
+        int expectedLastPoints = expectedLastPlacement +
+            scoringCalculator.GetKillPoints(lastMatch.Kills);
+
+        if (current.TotalPoints != expectedTotalPoints ||
+            current.PlacementPoints != expectedPlacementPoints ||
+            current.LastMatchPoints != expectedLastPoints ||
+            current.LastMatchPlacementPoints != expectedLastPlacement ||
+            current.LastMatchDamage != lastMatch.Damage)
+        {
+            throw new InvalidOperationException(
+                $"Current score mismatch: {team.Key}");
+        }
+    }
+
+    Console.WriteLine("\n=== CURRENT STANDINGS ===");
+
+    var standings = currentScores
+        .OrderByDescending(x => x.Value.TotalPoints)
+        .ThenByDescending(x => x.Value.PlacementPoints)
+        .ThenByDescending(x => x.Value.LastMatchPoints)
+        .ThenByDescending(x => x.Value.LastMatchPlacementPoints)
+        .ThenByDescending(x => x.Value.LastMatchDamage)
+        .ToList();
+
+    int rank = 0;
+
+    foreach (var team in standings)
+    {
+        rank++;
+
+        Console.WriteLine(
+            $"#{rank} {team.Key,-10} | " +
+            $"Total: {team.Value.TotalPoints,3} | " +
+            $"Placement: {team.Value.PlacementPoints,3} | " +
+            $"Last Points: {team.Value.LastMatchPoints,2} | " +
+            $"Last Placement Pts: {team.Value.LastMatchPlacementPoints,2} | " +
+            $"Last Damage: {team.Value.LastMatchDamage}");
+    }
+
+    Console.WriteLine("\nT04 Current Scores: PASS");
+
+    // T05: Create simulation request
+    var request = new SimulationRequest
+    {
+        HistoricalScores = historicalScores,
+        CurrentScores = currentScores,
+        RemainingMatches = 3,
+        Targets = new List<int> { 1, 2, 3, 5, 8, 12 },
+        NumSimulations = 1000,
+        Seed = 42
+    };
+
+    Console.WriteLine("\n=== SIMULATION CONFIG ===");
+    Console.WriteLine($"Teams: {currentScores.Count}");
+    Console.WriteLine($"Remaining Matches: {request.RemainingMatches}");
+    Console.WriteLine($"Simulations: {request.NumSimulations}");
+    Console.WriteLine($"Seed: {request.Seed}");
+    Console.WriteLine("Scenario: Hypothetical 3 remaining matches");
+
+    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+    var result = await simulationService.SimulateAsync(request);
+
+    stopwatch.Stop();
+
+    Console.WriteLine("T05 Python API Integration: PASS");
+
+    // T06: Validate response
+    if (!result.Probability.Keys.ToHashSet()
+            .SetEquals(currentScores.Keys) ||
+        !result.Cutoff.Keys.ToHashSet()
+            .SetEquals(request.Targets))
+    {
+        throw new InvalidOperationException(
+            "Invalid response structure");
+    }
+
+    foreach (var team in result.Probability)
+    {
+        if (!team.Value.Keys.ToHashSet()
+                .SetEquals(request.Targets))
+        {
+            throw new InvalidOperationException(
+                $"Missing targets: {team.Key}");
+        }
+
+        double previous = 0;
+
+        foreach (var target in request.Targets)
+        {
+            double probability = team.Value[target];
+
+            if (!double.IsFinite(probability) ||
+                probability < 0 ||
+                probability > 100 ||
+                probability < previous)
+            {
+                throw new InvalidOperationException(
+                    $"Invalid probability: {team.Key}");
+            }
+
+            previous = probability;
+        }
+    }
+
+    foreach (var target in request.Targets)
+    {
+        double totalProbability = result.Probability.Values
+            .Sum(x => x[target]);
+
+        if (Math.Abs(totalProbability - target * 100) > 0.000001)
+        {
+            throw new InvalidOperationException(
+                $"Invalid total probability: Top {target}");
+        }
+
+        var cutoff = result.Cutoff[target];
+
+        if (!double.IsFinite(cutoff.Mean) ||
+            !double.IsFinite(cutoff.Median) ||
+            !double.IsFinite(cutoff.P90) ||
+            !double.IsFinite(cutoff.P95) ||
+            cutoff.Median > cutoff.P90 ||
+            cutoff.P90 > cutoff.P95)
+        {
+            throw new InvalidOperationException(
+                $"Invalid cutoff: Top {target}");
+        }
+    }
+
+    Console.WriteLine("T06 Response Validation: PASS");
+
+    // T07: Same seed verification
+    var repeated = await simulationService.SimulateAsync(request);
+
+    foreach (var team in result.Probability)
+    {
+        foreach (var target in request.Targets)
+        {
+            if (team.Value[target] !=
+                repeated.Probability[team.Key][target])
+            {
+                throw new InvalidOperationException(
+                    "Same seed probability mismatch");
+            }
+        }
+    }
+
+    foreach (var target in request.Targets)
+    {
+        var first = result.Cutoff[target];
+        var second = repeated.Cutoff[target];
+
+        if (first.Mean != second.Mean ||
+            first.Median != second.Median ||
+            first.P90 != second.P90 ||
+            first.P95 != second.P95)
+        {
+            throw new InvalidOperationException(
+                "Same seed cutoff mismatch");
+        }
+    }
+
+    Console.WriteLine("T07 Same Seed: PASS");
+
+    // Display prediction results
+    Console.WriteLine("\n=== QUALIFICATION PROBABILITY ===");
+
+    foreach (var team in result.Probability
+        .OrderByDescending(x => x.Value[8])
+        .ThenByDescending(x => x.Value[1]))
+    {
+        Console.WriteLine(
+            $"{team.Key,-10} | " +
+            string.Join(" | ", request.Targets.Select(
+                target => $"Top{target}: {team.Value[target]:F2}%")));
+    }
+
+    Console.WriteLine("\n=== CUTOFF STATISTICS ===");
+
+    foreach (var target in request.Targets)
+    {
+        var cutoff = result.Cutoff[target];
+
+        Console.WriteLine(
+            $"Top {target,-2} | " +
+            $"Mean: {cutoff.Mean:F2} | " +
+            $"Median: {cutoff.Median:F2} | " +
+            $"P90: {cutoff.P90:F2} | " +
+            $"P95: {cutoff.P95:F2}");
+    }
+
+    Console.WriteLine(
+        $"\nSimulation duration: {stopwatch.ElapsedMilliseconds} ms");
+
+    Console.WriteLine(
+        "\nALL REAL DATA INTEGRATION TESTS PASSED");
+
+    return;
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
