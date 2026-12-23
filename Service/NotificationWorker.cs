@@ -4,6 +4,7 @@ using System.Globalization;
 using ServicePractice.Data;
 using ServicePractice.Models;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 
 
 
@@ -12,27 +13,21 @@ namespace ServicePractice.Services;
 public class NotificationWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly MatchResultFormatter _formatter;
-    
+    private readonly MatchResultFormatter _formatter;  
     private readonly IConfiguration _configuration;
-    private readonly ScoringCalculator _scoringCalculator;
     private readonly StandingsCalculator _standingsCalculator;
     private readonly ILogger<NotificationWorker> _logger;
-    
-    
 
     public NotificationWorker(
     IServiceScopeFactory scopeFactory,
     MatchResultFormatter formatter,
     IConfiguration configuration,
-    ScoringCalculator scoringCalculator,
     StandingsCalculator standingsCalculator,
     ILogger<NotificationWorker> logger)
     {
     _scopeFactory = scopeFactory;
     _formatter = formatter;
     _configuration = configuration;
-    _scoringCalculator = scoringCalculator;
     _standingsCalculator = standingsCalculator;
     _logger = logger;
     }
@@ -41,6 +36,8 @@ public class NotificationWorker : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var candidateTournamentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? replayTournamentId  = _configuration.GetValue<string?>("Pubg:ReplayTournamentId");
+        bool processingDryRun = _configuration.GetValue<bool>("Pubg:ProcessingDryRun");
         
         DateTimeOffset nextDiscoveryAt = DateTimeOffset.MinValue;
         DateTimeOffset nextMatchAt = DateTimeOffset.MinValue;
@@ -105,6 +102,13 @@ public class NotificationWorker : BackgroundService
                     {
                         if (candidate.Id == "as-appgc26") //test -day excluded
                             continue;
+                        if(processingDryRun && !string.IsNullOrWhiteSpace(replayTournamentId) && !string.Equals(candidate.Id,replayTournamentId,StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        {
+                            
+                        }
                         candidateTournamentIds.Add(candidate.Id);
                     }
 
@@ -308,6 +312,16 @@ public class NotificationWorker : BackgroundService
     using var scope = _scopeFactory.CreateScope();
     bool processingDryRun =
             _configuration.GetValue<bool>("Pubg:ProcessingDryRun");
+    bool simulationEnabled = _configuration.GetValue<bool>("Pubg:Simulation:Enabled");
+    string? SimulationTournamentId = _configuration.GetValue<string?>("Pubg:Simulation:TournamentID");
+    int simulationTotalMatches = _configuration.GetValue<int>("Pubg:Simulation:TotalMatches");
+    int numSimulations = _configuration.GetValue<int>("Pubg:Simulation:NumSimulations");
+    int simulationSeed = _configuration.GetValue<int>("Pubg:Simulation:Seed");
+    bool shouldSimulate = string.Equals(tournamentId , SimulationTournamentId,StringComparison.OrdinalIgnoreCase) && simulationEnabled;
+    if (shouldSimulate && (simulationTotalMatches <= 0 || numSimulations <= 0 || numSimulations > 100000))
+    {
+        throw new InvalidOperationException("Invalid simulation configuration.");
+    }
     if (!processingDryRun &&
     !_configuration.GetValue<bool>("Pubg:LiveSendEnabled"))
     {
@@ -318,9 +332,14 @@ public class NotificationWorker : BackgroundService
 
     var dbContext = scope.ServiceProvider
         .GetRequiredService<AppDbContext>();
-
     var externalApiService = scope.ServiceProvider
         .GetRequiredService<ExternalApiService>();
+    var matchResultService = scope.ServiceProvider
+        .GetRequiredService<MatchResultService>();
+    var historicalDataService = scope.ServiceProvider
+        .GetRequiredService<HistoricalDataService>();
+    var simulationService = scope.ServiceProvider
+        .GetRequiredService<SimulationService>();
     var tournament =
             await externalApiService.GetTournamentAsync(tournamentId,apiKey);
 
@@ -367,11 +386,10 @@ public class NotificationWorker : BackgroundService
                         }
 
                         var matchResult =
-                            await BuildMatchResultAsync(
+                            await matchResultService.BuildMatchResultAsync(
                                 currentMatch.Id,
-                                i + 1,
-                                tournamentId,
-                                externalApiService
+                                i+1,
+                                tournamentId
                             );
 
                         if (matchResult == null)
@@ -407,7 +425,12 @@ public class NotificationWorker : BackgroundService
 
             Console.WriteLine($"Loaded {standings.Count} team standings");
             foreach (var standing in standings.Values
-             .OrderByDescending(x => x.TotalPoints))
+                    .OrderByDescending(x => x.TotalPoints)
+                    .ThenByDescending(x => x.TotalPlacementPoints)
+                    .ThenByDescending(x => x.LastMatchPoints)
+                    .ThenBy(x => x.LastMatchPlacement)
+                    .ThenByDescending(x => x.LastMatchDamage))
+             
                 {
                     Console.WriteLine(
                         $"{standing.TeamTag} | " +
@@ -448,11 +471,10 @@ public class NotificationWorker : BackgroundService
                         }
 
                 var matchResult =
-                    await BuildMatchResultAsync(
+                    await matchResultService.BuildMatchResultAsync(
                         currentMatch.Id,
-                        i + 1,
-                        tournamentId,
-                        externalApiService
+                        i+1,
+                        tournamentId
                     );
 
                 if (matchResult == null)
@@ -478,6 +500,7 @@ public class NotificationWorker : BackgroundService
                 DiscordChannel? channel = null;
                 foreach (var matchResult in newMatchResults)
                 {
+                    
                     var preview =_standingsCalculator.BuildPreview(standings,matchResult);
                     string matchMessage =_formatter.FormatMatchResult(matchResult);
 
@@ -531,62 +554,144 @@ public class NotificationWorker : BackgroundService
                             tournamentId
                         );
                         processedMatches++;
-                        continue;
-                    }
-                   
-                    var discordBot = scope.ServiceProvider
-                            .GetRequiredService<DiscordBotService>();
+                        
+                    }else{
+                            var discordBot = scope.ServiceProvider
+                                .GetRequiredService<DiscordBotService>();
 
-                        channel ??= await discordBot.GetOrCreateChannelAsync(
-                            tournamentId,
-                            stoppingToken
-                        );
+                            channel ??= await discordBot.GetOrCreateChannelAsync(
+                                tournamentId,
+                                stoppingToken
+                            );
 
-                        _logger.LogInformation(
-                            "Sending Match {MatchNumber} | Channel: {ChannelName} | Length: {Length}",
-                            matchResult.MatchNumber,
-                            channel.Name,
-                            message.Length
-                        );
+                            _logger.LogInformation(
+                                "Sending Match {MatchNumber} | Channel: {ChannelName} | Length: {Length}",
+                                matchResult.MatchNumber,
+                                channel.Name,
+                                message.Length
+                            );
 
-                        await discordBot.SendMessageAsync(
-                            channel.Id,
-                            message,
-                            stoppingToken
-                        );
+                            await discordBot.SendMessageAsync(
+                                channel.Id,
+                                message,
+                                stoppingToken
+                            );
 
-                        _logger.LogInformation(
-                            "Match {MatchNumber} send success",
-                            matchResult.MatchNumber
-                        );
+                            _logger.LogInformation(
+                                "Match {MatchNumber} send success",
+                                matchResult.MatchNumber
+                            );
 
-                        _standingsCalculator.ApplyMatch(
-                            standings,
-                            matchResult,
-                            tournamentId
-                        );
+                            _standingsCalculator.ApplyMatch(
+                                standings,
+                                matchResult,
+                                tournamentId
+                            );
 
-                        foreach (var standing in standings.Values)
-                        {
-                            if (standing.Id == 0)
+                            foreach (var standing in standings.Values)
                             {
-                                dbContext.TeamStandings.Add(standing);
+                                if (standing.Id == 0)
+                                {
+                                    dbContext.TeamStandings.Add(standing);
+                                }
+                            }
+
+                            dbContext.SentMatches.Add(
+                                new SentMatches
+                                {
+                                    TournamentId = tournamentId,
+                                    MatchId = matchResult.MatchId,
+                                    SentAt = DateTime.UtcNow
+                                }
+                            );
+
+                            await dbContext.SaveChangesAsync(stoppingToken);
+
+                            processedMatches++;
+                        }
+                        if(shouldSimulate){
+                        try
+                        {
+                        if (matchResult.MatchNumber > simulationTotalMatches ||matchResult.MatchNumber<=0)
+                        {
+                            throw new InvalidOperationException("Invalid match number for simulation.");
+                        }
+                            var selectedMatches = matches.Take(matchResult.MatchNumber);
+                            var selectedIds = selectedMatches.Select(x=>x.Id);
+                            List<string> historicalMatchIds  = selectedIds.ToList();
+                            var historicalScores = await historicalDataService.BuildHistoricalScoresAsync(historicalMatchIds,tournamentId);
+                            var currentScores = historicalDataService.BuildCurrentScores(historicalScores);
+                            int totalMatches = simulationTotalMatches;
+                            int remainingMatches = totalMatches-matchResult.MatchNumber;
+                            var request = 
+                            new SimulationRequest
+                            {
+                                HistoricalScores = historicalScores,
+                                CurrentScores = currentScores,
+                                RemainingMatches = remainingMatches,
+                                Targets = new List<int>([1,2,3,5,8,12]),
+                                NumSimulations = numSimulations,
+                                Seed=simulationSeed
+
+                            };
+                            var simulationResponse = await simulationService.SimulateAsync(request, stoppingToken);
+                            List<string> probabilityLines = new();
+                            foreach(var team in simulationResponse.Probability)
+                            {
+                                    var teamTag = team.Key;
+                                    var teamProb = team.Value;
+                                    bool hasTop1 = teamProb.TryGetValue(1, out double top1);
+                                    bool hasTop2 = teamProb.TryGetValue(2, out double top2);
+                                    bool hasTop3 = teamProb.TryGetValue(3, out double top3);
+                                    bool hasTop5 = teamProb.TryGetValue(5, out double top5);
+                                    bool hasTop8 = teamProb.TryGetValue(8, out double top8);
+                                    bool hasTop12 = teamProb.TryGetValue(12, out double top12);
+                                    string top1Text = hasTop1 ? top1 + "%" : "N/A";
+                                    string top2Text = hasTop2 ? top2 + "%" : "N/A";
+                                    string top3Text = hasTop3 ? top3 + "%" : "N/A";
+                                    string top5Text = hasTop5 ? top5 + "%" : "N/A";
+                                    string top12Text = hasTop12 ? top12 + "%" : "N/A";
+                                    string top8Text = hasTop8 ? top8 + "%" : "N/A";
+                                    string teamLine =
+                                                    $"{teamTag} | T1: {top1Text} | T2: {top2Text} | " +
+                                                    $"T3: {top3Text} | T5: {top5Text} | " +
+                                                    $"T8: {top8Text} | T12: {top12Text}";
+                                    probabilityLines.Add(teamLine);
+                                    
+
+                            }
+                            List<string> cutoffLines = new();
+                            foreach (var cutoff in simulationResponse.Cutoff)
+                            {
+                                var target = cutoff.Key;
+                                var stats = cutoff.Value;
+                                var mean = stats.Mean;
+                                var median = stats.Median;
+                                var p90 = stats.P90;
+                                var p95 = stats.P95;
+                                string cutoffLine =
+                                                    $"Top {target} | Mean: {mean:0.##} | Median: {median:0.##} | " +
+                                                    $"P90: {p90:0.##} | P95: {p95:0.##}";
+                                cutoffLines.Add(cutoffLine);
+                                
+                            }
+                            string probabilityText = string.Join(Environment.NewLine, probabilityLines);
+                            string cutoffText = string.Join(Environment.NewLine, cutoffLines);
+
+                            string simulationMessage =
+                                                        $"**SIMULATION PROBABILITY**{Environment.NewLine}" +
+                                                        probabilityText +
+                                                        Environment.NewLine + Environment.NewLine +
+                                                        $"**CUTOFF STATISTICS**{Environment.NewLine}" +
+                                                        cutoffText;
+                            Console.WriteLine(simulationMessage);
+                            Console.WriteLine($"Simulation message length: {simulationMessage.Length}");                            
+
+                            
+                            }catch (Exception ex) when (!stoppingToken.IsCancellationRequested){
+                                _logger.LogError(ex, "Simulation failed for tournament {TournamentId} at match {MatchNumber}", tournamentId, matchResult.MatchNumber);
                             }
                         }
-
-                        dbContext.SentMatches.Add(
-                            new SentMatches
-                            {
-                                TournamentId = tournamentId,
-                                MatchId = matchResult.MatchId,
-                                SentAt = DateTime.UtcNow
-                            }
-                        );
-
-                        await dbContext.SaveChangesAsync(stoppingToken);
-
-                        processedMatches++;
-                    
                 }
                 
                     
@@ -598,7 +703,11 @@ public class NotificationWorker : BackgroundService
                         );
 
                         foreach (var team in standings.Values
-                            .OrderByDescending(x => x.TotalPoints))
+                            .OrderByDescending(x => x.TotalPoints)
+                            .ThenByDescending(x=>x.TotalPlacementPoints)
+                            .ThenByDescending(x=>x.LastMatchPoints)
+                            .ThenBy(x=>x.LastMatchPlacement)
+                            .ThenByDescending(x=>x.LastMatchDamage))
                         {
                             _logger.LogInformation(
                                 "{Team} | MP: {MP} | Kills: {Kills} | Total: {Total}",
@@ -612,107 +721,6 @@ public class NotificationWorker : BackgroundService
                 }
             }  
     
-    private async Task<MatchResult?> BuildMatchResultAsync(
-    string matchId,
-    int matchNumber,
-    string tournamentId,
-    ExternalApiService externalApiService){
-            var match =
-                await externalApiService.GetPubgMatchAsync(matchId);
-
-            if (match == null)
-            {
-                return null;
-            }
-
-            var rosters = match.Included
-                .Where(x => x.Type == "roster")
-                .ToList();
-
-            var participants = match.Included
-                .Where(x => x.Type == "participant")
-                .ToList();
-
-            List<TeamResult> teamResults = new();
-
-            foreach (var roster in rosters)
-            {
-                var participantIds =
-                    roster.Relationships?
-                        .Participants?
-                        .Data;
-
-                if (participantIds == null)
-                {
-                    continue;
-                }
-
-                string teamTag = "";
-                int totalKills = 0;
-
-                foreach (var p in participantIds)
-                {
-                    var player = participants
-                        .FirstOrDefault(x => x.Id == p.Id);
-
-                    if (player == null)
-                    {
-                        continue;
-                    }
-
-                    totalKills +=
-                        player.Attributes?
-                            .Stats?
-                            .Kills ?? 0;
-
-                    if (string.IsNullOrEmpty(teamTag))
-                    {
-                        string name =
-                            player.Attributes?
-                                .Stats?
-                                .Name ?? "";
-
-                        if (name.Contains('_'))
-                        {
-                            teamTag = name.Split('_')[0];
-                        }
-                    }
-                }
-
-                int placement =
-                    roster.Attributes?
-                        .Stats?
-                        .Rank ?? 0;
-
-                int killPoints =
-                    _scoringCalculator.GetKillPoints(totalKills);
-
-                int placementPoints =
-                    _scoringCalculator.GetPlacementPoints(placement);
-
-                var teamResult = new TeamResult
-                {
-                    TeamTag = teamTag,
-                    Placement = placement,
-                    Kills = totalKills,
-                    KillPoints = killPoints,
-                    PlacementPoints = placementPoints,
-                    MatchPoints = killPoints + placementPoints
-                };
-
-                teamResults.Add(teamResult);
-            }
-
-            return new MatchResult
-            {
-                MatchId = match.Data.Id,
-                TournamentId = tournamentId,
-                CreatedAt = match.Data.Attributes.CreatedAt,
-                MapName = match.Data.Attributes.MapName,
-                MatchNumber = matchNumber,
-                Teams = teamResults
-            };
-        }
     private static bool IsWithinProcessingWindow(
     DateTime? createdAt,
     DateTimeOffset cutoff)

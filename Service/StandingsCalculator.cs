@@ -25,6 +25,9 @@ public class StandingsCalculator
                 standing.TotalKillPoints += team.KillPoints;
                 standing.TotalPlacementPoints += team.PlacementPoints;
                 standing.TotalPoints += team.MatchPoints;
+                standing.LastMatchPoints = team.MatchPoints;
+                standing.LastMatchPlacement = team.Placement;
+                standing.LastMatchDamage = team.TotalDamage;
                 
         }
     }
@@ -54,8 +57,11 @@ public class StandingsCalculator
             MatchPoints = team.MatchPoints,
             AfterPoints = beforePoints + team.MatchPoints,
             TotalKills = totalKills,
-            TotalPlacementPoints = totalPlacementPoints
+            TotalPlacementPoints = totalPlacementPoints,
+            LastMatchPlacement = team.Placement,
+            LastMatchDamage = team.TotalDamage
         });
+
     }
 
     return result;

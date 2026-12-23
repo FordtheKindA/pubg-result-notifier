@@ -5,7 +5,7 @@ public class MatchRecordDto
 
     public int Placement { get; set; }
     public int Kills { get; set; }
-    public int Damage { get; set; }
+    public double Damage { get; set; }
     
     
 }

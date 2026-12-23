@@ -63,7 +63,7 @@ public class HistoricalDataService
                 var matchRecord = new MatchRecordDto();
                 matchRecord.Placement = team.Placement;
                 matchRecord.Kills =  team.Kills;
-                matchRecord.Damage = (int)Math.Round(team.TotalDamage);
+                matchRecord.Damage = team.TotalDamage;
 
 
                 historicalScores[team.TeamTag].Add(matchRecord);
@@ -105,7 +105,8 @@ public class HistoricalDataService
             currentScore.TotalPoints = totalPoints;
             currentScore.PlacementPoints = placementPoints;
             currentScore.LastMatchPoints= LastMatchPoints;
-            currentScore.LastMatchPlacementPoints =	LastMatchPlacementPoints;
+            //currentScore.LastMatchPlacementPoints =	LastMatchPlacementPoints;
+            currentScore.LastMatchPlacement = lastMatch.Placement;
             currentScore.LastMatchDamage	= LastMatchDamage;
          
             currentScores[teamTag] = currentScore;

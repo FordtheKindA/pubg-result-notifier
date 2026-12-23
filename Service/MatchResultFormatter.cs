@@ -83,7 +83,12 @@ private string FormatCreatedAt(DateTime createdAt)
 
             foreach (var team in standings
                         .OrderByDescending(x => x.AfterPoints)
-                        .ThenBy(x => x.TeamTag))
+                        .ThenByDescending(x => x.TotalPlacementPoints)
+                        .ThenByDescending(x => x.MatchPoints)
+                        .ThenBy(x => x.LastMatchPlacement)
+                        .ThenByDescending(x => x.LastMatchDamage))
+
+                        
             {
                 lines.Add(
                     $"{rank}. {team.TeamTag} | " +

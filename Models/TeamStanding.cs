@@ -16,4 +16,7 @@ public class TeamStanding
     public int AdvancementPoints { get; set; }
 
     public int TotalPoints { get; set; }
+    public int LastMatchPoints { get; set; }
+    public int LastMatchPlacement { get; set; }
+    public double LastMatchDamage { get; set; }
 }
