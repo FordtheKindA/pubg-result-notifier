@@ -102,7 +102,7 @@ public class NotificationWorker : BackgroundService
                     {
                         if (candidate.Id == "as-appgc26") //test -day excluded
                             continue;
-                        if(processingDryRun && !string.IsNullOrWhiteSpace(replayTournamentId) && !string.Equals(candidate.Id,replayTournamentId,StringComparison.OrdinalIgnoreCase))
+                        if(!string.IsNullOrWhiteSpace(replayTournamentId) && !string.Equals(candidate.Id,replayTournamentId,StringComparison.OrdinalIgnoreCase))
                         {
                             continue;
                         }
@@ -286,14 +286,6 @@ public class NotificationWorker : BackgroundService
                         tournamentIdCandidate
                     );
                 }
-                catch (OperationCanceledException ex)
-                    when (!stoppingToken.IsCancellationRequested)
-                {
-                    _logger.LogWarning(
-                        ex,
-                        "Tournament Discovery timed out or was canceled unexpectedly"
-                    );
-                }
             }
             
             
@@ -316,11 +308,19 @@ public class NotificationWorker : BackgroundService
     string? SimulationTournamentId = _configuration.GetValue<string?>("Pubg:Simulation:TournamentID");
     int simulationTotalMatches = _configuration.GetValue<int>("Pubg:Simulation:TotalMatches");
     int numSimulations = _configuration.GetValue<int>("Pubg:Simulation:NumSimulations");
-    int simulationSeed = _configuration.GetValue<int>("Pubg:Simulation:Seed");
+    int? simulationSeed = _configuration.GetValue<int?>("Pubg:Simulation:Seed");
     bool shouldSimulate = string.Equals(tournamentId , SimulationTournamentId,StringComparison.OrdinalIgnoreCase) && simulationEnabled;
-    if (shouldSimulate && (simulationTotalMatches <= 0 || numSimulations <= 0 || numSimulations > 100000))
+    if (shouldSimulate &&
+    (simulationTotalMatches <= 0 ||
+     numSimulations <= 0 ||
+     numSimulations > 100000))
     {
-        throw new InvalidOperationException("Invalid simulation configuration.");
+    _logger.LogWarning(
+        "Invalid simulation configuration for {TournamentId}. Simulation skipped.",
+        tournamentId
+    );
+
+    shouldSimulate = false;
     }
     if (!processingDryRun &&
     !_configuration.GetValue<bool>("Pubg:LiveSendEnabled"))
@@ -685,9 +685,88 @@ public class NotificationWorker : BackgroundService
                                                         $"**CUTOFF STATISTICS**{Environment.NewLine}" +
                                                         cutoffText;
                             Console.WriteLine(simulationMessage);
-                            Console.WriteLine($"Simulation message length: {simulationMessage.Length}");                            
-
+                            Console.WriteLine($"Simulation message length: {simulationMessage.Length}");
                             
+                        if (!processingDryRun)
+                        {
+                            var discordBot = scope.ServiceProvider
+                                .GetRequiredService<DiscordBotService>();
+
+                            channel ??= await discordBot.GetOrCreateChannelAsync(
+                                tournamentId,
+                                stoppingToken
+                            );  
+                            if (simulationMessage.Length <= 2000)
+                            {
+                              
+
+                            _logger.LogInformation(
+                                "Sending Simulation for Match {MatchNumber} | Channel: {ChannelName} | Length: {Length}",
+                                matchResult.MatchNumber,
+                                channel.Name,
+                                simulationMessage.Length
+                            );
+
+                            await discordBot.SendMessageAsync(
+                                channel.Id,
+                                simulationMessage,
+                                stoppingToken
+                            );
+
+                            _logger.LogInformation(
+                                "Simulation for Match {MatchNumber} send success",
+                                matchResult.MatchNumber
+                            );
+                            }
+                            else
+                            {
+
+                            _logger.LogWarning(
+                                "Simulation for Match {MatchNumber} exceeds Discord limit | Length: {Length}",
+                                matchResult.MatchNumber, simulationMessage.Length
+                            );
+                            string probabilityMessage =
+                                    $"**SIMULATION PROBABILITY**{Environment.NewLine}" +
+                                    probabilityText;
+
+                            string cutoffMessage =
+                                    $"**CUTOFF STATISTICS**{Environment.NewLine}" +
+                                    cutoffText;
+                            
+
+                            if(probabilityMessage.Length<=2000)
+                            {
+                                await discordBot.SendMessageAsync(
+                                channel.Id,
+                                probabilityMessage,
+                                stoppingToken
+                            );
+                                
+                            
+                            }else{
+                                _logger.LogWarning(
+                                "probabilityMessage Simulation for Match {MatchNumber} exceeds Discord limit | Length: {Length}",
+                                matchResult.MatchNumber, probabilityMessage.Length
+                            );
+                            
+                            }
+                            if(cutoffMessage.Length<=2000)
+                            {
+                                await discordBot.SendMessageAsync(
+                                channel.Id,
+                                cutoffMessage,
+                                stoppingToken);
+                                
+                            
+                            }else{
+                                _logger.LogWarning(
+                                "cutoffText Simulation for Match {MatchNumber} exceeds Discord limit | Length: {Length}",
+                                matchResult.MatchNumber, cutoffMessage.Length
+                            );
+                            
+                            }
+                        }  
+                        }                           
                             }catch (Exception ex) when (!stoppingToken.IsCancellationRequested){
                                 _logger.LogError(ex, "Simulation failed for tournament {TournamentId} at match {MatchNumber}", tournamentId, matchResult.MatchNumber);
                             }

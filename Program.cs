@@ -230,9 +230,9 @@ if (args.Contains("--test-simulation"))
             ["SP"]=new List<MatchRecordDto>(),
             ["BRU"]=new List<MatchRecordDto>()},
         CurrentScores = new(){
-            ["MiTH"]= new CurrentScoreDto(){TotalPoints=45 ,PlacementPoints=20,LastMatchPoints=15 ,LastMatchPlacementPoints=10 ,LastMatchDamage=1800},
-            ["BRU"] =new CurrentScoreDto(){TotalPoints=32 ,PlacementPoints=12,LastMatchPoints=8 ,LastMatchPlacementPoints=4 ,LastMatchDamage=1200},
-            ["SP"] = new CurrentScoreDto(){TotalPoints=38 ,PlacementPoints=15,LastMatchPoints=10 ,LastMatchPlacementPoints=6 ,LastMatchDamage=1500},
+            ["MiTH"]= new CurrentScoreDto(){TotalPoints=45 ,PlacementPoints=20,LastMatchPoints=15 ,LastMatchPlacement=1 ,LastMatchDamage=1800},
+            ["BRU"] =new CurrentScoreDto(){TotalPoints=32 ,PlacementPoints=12,LastMatchPoints=8 ,LastMatchPlacement=4 ,LastMatchDamage=1200},
+            ["SP"] = new CurrentScoreDto(){TotalPoints=38 ,PlacementPoints=15,LastMatchPoints=10 ,LastMatchPlacement=2 ,LastMatchDamage=1500},
             },
 
         RemainingMatches = 0,
@@ -686,16 +686,16 @@ if (args.Contains("--test-real-simulation"))
         int expectedTotalPoints = expectedPlacementPoints +
             matches.Sum(x => scoringCalculator.GetKillPoints(x.Kills));
 
-        int expectedLastPlacement =
+        int expectedLastPlacementPoints =
             scoringCalculator.GetPlacementPoints(lastMatch.Placement);
 
-        int expectedLastPoints = expectedLastPlacement +
+        int expectedLastPoints = expectedLastPlacementPoints +
             scoringCalculator.GetKillPoints(lastMatch.Kills);
 
         if (current.TotalPoints != expectedTotalPoints ||
             current.PlacementPoints != expectedPlacementPoints ||
             current.LastMatchPoints != expectedLastPoints ||
-            current.LastMatchPlacementPoints != expectedLastPlacement ||
+            current.LastMatchPlacement != lastMatch.Placement ||
             current.LastMatchDamage != lastMatch.Damage)
         {
             throw new InvalidOperationException(
@@ -709,7 +709,7 @@ if (args.Contains("--test-real-simulation"))
         .OrderByDescending(x => x.Value.TotalPoints)
         .ThenByDescending(x => x.Value.PlacementPoints)
         .ThenByDescending(x => x.Value.LastMatchPoints)
-        .ThenByDescending(x => x.Value.LastMatchPlacementPoints)
+        .ThenBy(x => x.Value.LastMatchPlacement)
         .ThenByDescending(x => x.Value.LastMatchDamage)
         .ToList();
 
@@ -724,7 +724,7 @@ if (args.Contains("--test-real-simulation"))
             $"Total: {team.Value.TotalPoints,3} | " +
             $"Placement: {team.Value.PlacementPoints,3} | " +
             $"Last Points: {team.Value.LastMatchPoints,2} | " +
-            $"Last Placement Pts: {team.Value.LastMatchPlacementPoints,2} | " +
+            $"Last Placement: {team.Value.LastMatchPlacement,2} | " +
             $"Last Damage: {team.Value.LastMatchDamage}");
     }
 

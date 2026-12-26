@@ -15,7 +15,7 @@ namespace ServicePractice.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "9.0.19");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
             modelBuilder.Entity("ServicePractice.Models.SentMatches", b =>
                 {
@@ -49,6 +49,15 @@ namespace ServicePractice.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("AdvancementPoints")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("LastMatchDamage")
+                        .HasColumnType("REAL");
+
+                    b.Property<int>("LastMatchPlacement")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LastMatchPoints")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("MatchesPlayed")
